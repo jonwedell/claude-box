@@ -21,24 +21,43 @@ claude-box                 # launch Claude with --dangerously-skip-permissions
 claude-box "fix the bug"   # ... with an initial prompt
 claude-box bash            # shell inside the sandbox (poke around / debug)
 claude-box --rebuild       # rebuild the image (and upgrade Claude Code)
-claude-box --personal ...  # skip the account prompt (also --work)
+claude-box --personal ...  # this account for this run only (also --work)
+claude-box --ask ...       # re-ask, ignoring the project's saved account
 ```
 
 `claude-box` refuses to run outside `~/git` so nothing else is ever exposed.
 
 ## Accounts
 
-Each launch asks which Claude account to use:
+The first launch in a project asks which Claude account to use:
 
 ```
-claude-box: account? [W]ork / [p]ersonal:
+claude-box: account for bmrb-extract? w=work p=personal (W/P: this time only) [w]:
 ```
 
-Press Enter (or `w`) for **work**, the default, or `p` for **personal**. Put
-`--work` or `--personal` before any other args to skip the prompt (they combine
-with `--rebuild`). With no terminal on stdin, personal is used without asking. The
-choice is exported into the box as `CLAUDE_BOX_ACCOUNT=work|personal`, e.g. for
-the status line.
+| Key | Account | Remembered? |
+| --- | --- | --- |
+| `w` or Enter | work | yes |
+| `p` | personal | yes |
+| `W` | work | no, this run only |
+| `P` | personal | no, this run only |
+
+A remembered choice is used silently on every later launch in that project,
+with a one-line `claude-box: work account (saved for bmrb-extract; --ask to
+change)` note. A "project" is the top-level directory under `~/git`, so launching
+from `~/git/bmrb-extract/src` uses `bmrb-extract`'s choice, and `~/git` itself
+counts as one project of its own. For a repo you use with both accounts (like this
+one), answer with `W`/`P` each time and nothing is saved.
+
+Choices live in `~/.config/claude-box/accounts` (`$XDG_CONFIG_HOME` is honoured),
+one `<project><TAB><account>` line each. Edit or delete lines there to forget a
+choice, or run `claude-box --ask` to be asked again: answering `w`/`p` replaces
+the saved choice, and `W`/`P` leaves it alone. `--work` or `--personal` uses that
+account for one run without asking or saving. Put these flags before any other
+args; they combine with `--rebuild`. With no terminal on stdin, the saved choice
+still applies, and an unsaved project gets personal. The account in use is
+exported into the box as `CLAUDE_BOX_ACCOUNT=work|personal`, e.g. for the status
+line.
 
 - **Personal** is the original setup: `~/.claude` and `~/.claude.json` are
   mounted as always.

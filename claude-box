@@ -11,11 +11,14 @@
 #   cd ~/git/<project> && claude-box "fix the bug"  # with an initial prompt
 #   claude-box bash                                 # shell inside the sandbox
 #   claude-box --rebuild                            # rebuild the image
-#   claude-box --personal | --work [...]            # pick the account, no prompt
+#   claude-box --personal | --work [...]            # this account, this run only
+#   claude-box --ask [...]                          # re-ask despite a saved choice
 #
-# Each launch asks which Claude account to use (work is the default; just press
-# Enter). Personal uses ~/.claude + ~/.claude.json as always; work uses its own
-# config dir, ~/.claude-work, via CLAUDE_CONFIG_DIR (see "Account config" below).
+# The first launch in a project asks which Claude account to use: w/p (or Enter
+# for w) picks work/personal and remembers it for that project, W/P picks it for
+# this run only. Later launches there use the saved account without asking.
+# Personal uses ~/.claude + ~/.claude.json as always; work uses its own config
+# dir, ~/.claude-work, via CLAUDE_CONFIG_DIR (see "Account config" below).
 set -euo pipefail
 
 IMAGE="claude-box:latest"
@@ -51,9 +54,11 @@ claude_build_arg() {
 # Launcher options (must precede any claude/bash args).
 rebuild=0
 account=""
+ask=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --rebuild)  rebuild=1; shift ;;
+    --ask)      ask=1; shift ;;
     --work)     account=work; shift ;;
     --personal) account=personal; shift ;;
     *) break ;;
@@ -111,17 +116,47 @@ case "$PWD" in
   *) echo "claude-box: cd into $GIT_DIR (or a subdir) first (cwd: $PWD)" >&2; exit 1 ;;
 esac
 
-# Which Claude account: ask each launch unless --work/--personal was given.
-# Enter (or w) picks work, the default; with no terminal to ask on,
-# personal is used instead (the original behaviour, for scripted runs).
+# Which Claude account. Choices are remembered per project, meaning the top-level
+# dir under ~/git, so a launch from any subdir of it shares one answer. They're
+# kept in a tab-separated "<project>\t<account>" file. Precedence: --work /
+# --personal (this run only, never saved) > the saved choice (unless --ask) >
+# asking. At the prompt, lowercase w/p (Enter = w) saves the answer for the
+# project, and uppercase W/P uses it this once (e.g. for a repo you work on with
+# both). With no terminal to ask on, an unsaved project gets personal.
+ACCOUNTS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-box/accounts"
+project="${PWD#"$GIT_DIR"}"; project="${project#/}"; project="${project%%/*}"
+project="${project:-.}"   # "." = ~/git itself
+project_label="$project"; [ "$project" = . ] && project_label="~/git"
+
+saved_account() {
+  [ -r "$ACCOUNTS_FILE" ] || return 0
+  awk -F'\t' -v p="$project" '$1 == p { a = $2 } END { if (a != "") print a }' "$ACCOUNTS_FILE"
+}
+
+save_account() {
+  mkdir -p "$(dirname "$ACCOUNTS_FILE")"
+  local tmp="$ACCOUNTS_FILE.tmp.$$"
+  { [ -r "$ACCOUNTS_FILE" ] && awk -F'\t' -v p="$project" '$1 != p' "$ACCOUNTS_FILE"
+    printf '%s\t%s\n' "$project" "$1"; } > "$tmp"
+  mv "$tmp" "$ACCOUNTS_FILE"
+}
+
+if [ -z "$account" ] && [ "$ask" = 0 ]; then
+  account="$(saved_account)"
+  [ -n "$account" ] && [ -t 2 ] && \
+    echo "claude-box: $account account (saved for $project_label; --ask to change)" >&2
+fi
 if [ -z "$account" ]; then
   if [ -t 0 ]; then
     while :; do
-      read -r -n1 -p "claude-box: account? [W]ork / [p]ersonal: " reply || { echo >&2; exit 1; }
+      read -r -n1 -p "claude-box: account for $project_label? w=work p=personal (W/P: this time only) [w]: " reply \
+        || { echo >&2; exit 1; }
       [ -n "$reply" ] && echo >&2
       case "$reply" in
-        "" | w | W) account=work; break ;;
-        p | P)      account=personal; break ;;
+        "" | w) account=work;     save_account work;     break ;;
+        p)      account=personal; save_account personal; break ;;
+        W)      account=work;     break ;;
+        P)      account=personal; break ;;
       esac
     done
   else
