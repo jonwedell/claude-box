@@ -11,6 +11,11 @@
 #   cd ~/git/<project> && claude-box "fix the bug"  # with an initial prompt
 #   claude-box bash                                 # shell inside the sandbox
 #   claude-box --rebuild                            # rebuild the image
+#   claude-box --personal | --work [...]            # pick the account, no prompt
+#
+# Each launch asks which Claude account to use (work is the default; just press
+# Enter). Personal uses ~/.claude + ~/.claude.json as always; work uses its own
+# config dir, ~/.claude-work, via CLAUDE_CONFIG_DIR (see "Account config" below).
 set -euo pipefail
 
 IMAGE="claude-box:latest"
@@ -43,8 +48,19 @@ claude_build_arg() {
   [ -n "$ver" ] && printf -- '--build-arg\nCLAUDE_VERSION=%s\n' "$ver"
 }
 
-if [ "${1:-}" = "--rebuild" ]; then
-  shift
+# Launcher options (must precede any claude/bash args).
+rebuild=0
+account=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rebuild)  rebuild=1; shift ;;
+    --work)     account=work; shift ;;
+    --personal) account=personal; shift ;;
+    *) break ;;
+  esac
+done
+
+if [ "$rebuild" = 1 ]; then
   mapfile -t _ba < <(claude_build_arg)
   if [ "${#_ba[@]}" -eq 0 ]; then
     # Couldn't resolve a version (no npm on this host, or offline). An explicit
@@ -95,11 +111,60 @@ case "$PWD" in
   *) echo "claude-box: cd into $GIT_DIR (or a subdir) first (cwd: $PWD)" >&2; exit 1 ;;
 esac
 
+# Which Claude account: ask each launch unless --work/--personal was given.
+# Enter (or w) picks work, the default; with no terminal to ask on,
+# personal is used instead (the original behaviour, for scripted runs).
+if [ -z "$account" ]; then
+  if [ -t 0 ]; then
+    while :; do
+      read -r -n1 -p "claude-box: account? [W]ork / [p]ersonal: " reply || { echo >&2; exit 1; }
+      [ -n "$reply" ] && echo >&2
+      case "$reply" in
+        "" | w | W) account=work; break ;;
+        p | P)      account=personal; break ;;
+      esac
+    done
+  else
+    account=personal
+  fi
+fi
+
 # Mount ~/git and Claude's own config only — nothing else from your home.
 mounts=( -v "$GIT_DIR:$GIT_DIR" )
-[ -e "$HOME/.claude" ]      && mounts+=( -v "$HOME/.claude:$HOMEDIR/.claude" )
-[ -e "$HOME/.claude.json" ] && mounts+=( -v "$HOME/.claude.json:$HOMEDIR/.claude.json" )
-[ -e "$HOME/.gitconfig" ]   && mounts+=( -v "$HOME/.gitconfig:$HOMEDIR/.gitconfig:ro" )
+[ -e "$HOME/.claude" ]    && mounts+=( -v "$HOME/.claude:$HOMEDIR/.claude" )
+[ -e "$HOME/.gitconfig" ] && mounts+=( -v "$HOME/.gitconfig:$HOMEDIR/.gitconfig:ro" )
+
+# The cwd is handed over as an env var and box-entry cds into it, rather than
+# using `podman run -w "$PWD"`. On macOS, podman pre-creates the workdir as root
+# in the container's mount namespace, so the one directory named by -w stats as
+# uid 0 inside the box even though everything around it is uid 1000 — enough for
+# git to reject the repo you're standing in with "detected dubious ownership".
+# cd-ing in the entrypoint sidesteps that and behaves identically on Linux.
+envs=( -e "TERM=${TERM:-xterm-256color}" -e "CLAUDE_BOX_CWD=$PWD" -e "CLAUDE_BOX_ACCOUNT=$account" )
+
+# Account config. Personal is the original setup: ~/.claude plus ~/.claude.json.
+# Work gets a separate config dir, ~/.claude-work, selected with CLAUDE_CONFIG_DIR;
+# Claude then keeps that account's credentials, .claude.json (which, under
+# CLAUDE_CONFIG_DIR, lives inside the dir), history and transcripts there instead.
+# The customizations you want on both accounts are relative symlinks back into
+# ../.claude, created here on first use (and for any that appear later). Relative
+# links resolve the same way on the host and in the box, where ~/.claude is still
+# mounted alongside, so `CLAUDE_CONFIG_DIR=~/.claude-work claude` works on the host
+# too. plugins/ and skills/ aren't shared: they hold account-synced content and
+# host-absolute paths, so each account installs its own.
+WORK_CONFIG="$HOME/.claude-work"
+if [ "$account" = work ]; then
+  mkdir -p "$WORK_CONFIG" && chmod 700 "$WORK_CONFIG"
+  for shared in CLAUDE.md settings.json keybindings.json agents commands; do
+    if [ -e "$HOME/.claude/$shared" ] && [ ! -e "$WORK_CONFIG/$shared" ] && [ ! -L "$WORK_CONFIG/$shared" ]; then
+      ln -s "../.claude/$shared" "$WORK_CONFIG/$shared"
+    fi
+  done
+  mounts+=( -v "$WORK_CONFIG:$HOMEDIR/.claude-work" )
+  envs+=( -e "CLAUDE_CONFIG_DIR=$HOMEDIR/.claude-work" )
+else
+  [ -e "$HOME/.claude.json" ] && mounts+=( -v "$HOME/.claude.json:$HOMEDIR/.claude.json" )
+fi
 
 # Config that dictionary/validator's Java tools read from $HOME rather than from
 # the repo. On the host these are symlinks into ~/git/dictionary/validator, which
@@ -135,13 +200,6 @@ for cargo_cache in registry git .package-cache .package-cache-mutate; do
   fi
 done
 
-# The cwd is handed over as an env var and box-entry cds into it, rather than
-# using `podman run -w "$PWD"`. On macOS, podman pre-creates the workdir as root
-# in the container's mount namespace, so the one directory named by -w stats as
-# uid 0 inside the box even though everything around it is uid 1000 — enough for
-# git to reject the repo you're standing in with "detected dubious ownership".
-# cd-ing in the entrypoint sidesteps that and behaves identically on Linux.
-envs=( -e "TERM=${TERM:-xterm-256color}" -e "CLAUDE_BOX_CWD=$PWD" )
 [ -n "${ANTHROPIC_API_KEY:-}" ] && envs+=( -e ANTHROPIC_API_KEY )
 
 exec podman run --rm -it \

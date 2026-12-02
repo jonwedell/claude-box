@@ -8,7 +8,7 @@ credentials or host root.
 
 | Concern | How it's handled |
 | --- | --- |
-| Home-dir secrets (`~/.ssh`, `~/.aws`, `~/.config/gh`, browser data, …) | Not mounted into the container, so they don't exist inside it. Only `~/git`, Claude's own config (`~/.claude`, `~/.claude.json`, `~/.gitconfig`), two project config files (`~/mailpad.properties`, `~/validator.properties` — see [Home-level config](#home-level-config)), two build caches (`~/.local/share/uv`, the cache subdirs of `~/.cargo` — see [Rust](#rust)) and, when it's mounted on the host, the BMRB share (`~/mnt/BMRB` → `/projects/BMRB`, read-only) are mounted. |
+| Home-dir secrets (`~/.ssh`, `~/.aws`, `~/.config/gh`, browser data, …) | Not mounted into the container, so they don't exist inside it. Only `~/git`, Claude's own config (`~/.claude`, plus `~/.claude.json` or `~/.claude-work` depending on the [account](#accounts), and `~/.gitconfig`), two project config files (`~/mailpad.properties`, `~/validator.properties` — see [Home-level config](#home-level-config)), two build caches (`~/.local/share/uv`, the cache subdirs of `~/.cargo` — see [Rust](#rust)) and, when it's mounted on the host, the BMRB share (`~/mnt/BMRB` → `/projects/BMRB`, read-only) are mounted. |
 | Passwordless `sudo` / host root | Rootless Podman + a non-root container user (`ubuntu`, UID 1000). There is no `sudo` binary in the image, and even container-root maps to your unprivileged user on the host. |
 | File ownership | `--userns=keep-id` maps your host UID 1000 onto the container's UID 1000, so files Claude writes under `~/git` are owned by **you** on the host. Your IDE sees live diffs and edits them with no friction. |
 | Network | Unrestricted (exfiltration isn't a concern for these mostly-public repos). |
@@ -21,9 +21,45 @@ claude-box                 # launch Claude with --dangerously-skip-permissions
 claude-box "fix the bug"   # ... with an initial prompt
 claude-box bash            # shell inside the sandbox (poke around / debug)
 claude-box --rebuild       # rebuild the image (and upgrade Claude Code)
+claude-box --personal ...  # skip the account prompt (also --work)
 ```
 
 `claude-box` refuses to run outside `~/git` so nothing else is ever exposed.
+
+## Accounts
+
+Each launch asks which Claude account to use:
+
+```
+claude-box: account? [W]ork / [p]ersonal:
+```
+
+Press Enter (or `w`) for **work**, the default, or `p` for **personal**. Put
+`--work` or `--personal` before any other args to skip the prompt (they combine
+with `--rebuild`). With no terminal on stdin, personal is used without asking. The
+choice is exported into the box as `CLAUDE_BOX_ACCOUNT=work|personal`, e.g. for
+the status line.
+
+- **Personal** is the original setup: `~/.claude` and `~/.claude.json` are
+  mounted as always.
+- **Work** uses a separate config dir, `~/.claude-work`, mounted at
+  `/home/ubuntu/.claude-work` and selected with `CLAUDE_CONFIG_DIR`. Claude keeps
+  everything account-specific there: credentials, `.claude.json` (which lives
+  inside the dir under `CLAUDE_CONFIG_DIR`), history, transcripts, plugins. The
+  first work launch therefore runs Claude's onboarding and `/login`. Sign in with
+  the work account; after that the login persists like the personal one.
+
+The customizations you want on both accounts (`CLAUDE.md`, `settings.json`, and
+`keybindings.json`, `agents/` and `commands/` if they exist) are **relative
+symlinks** from `~/.claude-work` back into `../.claude`. The launcher creates
+them on each work launch when they're missing, and never touches an existing
+entry, so to give work its own copy of something, replace the symlink with a real
+file. `~/.claude` stays mounted in work mode so the links resolve in the box (and
+so `~/.claude/status-line.py` is still found). Because the links are relative,
+`CLAUDE_CONFIG_DIR=~/.claude-work claude` uses the same setup on the host too.
+`plugins/` and `skills/` are deliberately not shared: they hold account-synced
+content and host-absolute install paths, so each account installs its own (the
+plugins enabled in the shared `settings.json` get installed for work too).
 
 ## Updating Claude Code
 
@@ -274,8 +310,8 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
 - **No `git push`**: SSH keys/tokens are intentionally not mounted, so Claude
   can commit but can't push. To allow pushing, mount a narrowly-scoped token
   rather than your SSH key.
-- Your Claude login persists across runs because `~/.claude.json` is mounted
-  read-write.
+- Your Claude login persists across runs because the account's config
+  (`~/.claude` + `~/.claude.json`, or `~/.claude-work`) is mounted read-write.
 - Because `~/.claude` is mounted, anything your host settings point at runs
   inside the box too — including a custom `statusLine` command. Those hooks
   execute against the *image's* PATH, not the host's, so the interpreters they
