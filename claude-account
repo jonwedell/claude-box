@@ -1,0 +1,99 @@
+# claude-account: Claude account selection shared by `claude-box` and
+# `claude-acct`. Sourced, not run, by bash scripts that use `set -euo pipefail`,
+# so everything here must be safe under it. Bash 3.2-compatible (macOS /bin/bash).
+#
+# Choices are remembered per project: the top-level dir under ~/git, so a launch
+# from any subdir shares one answer, or for a dir outside ~/git (plain `claude`
+# only; claude-box refuses to run there) its full path. They're kept in a
+# tab-separated "<project>\t<account>" file. Precedence: --work / --personal
+# (this run only, never saved) > the saved choice (unless --ask) > asking. At the
+# prompt, lowercase w/p (Enter = w) saves the answer for the project, and
+# uppercase W/P uses it this once (e.g. for a repo you work on with both). When
+# asking isn't possible, an unsaved project gets personal.
+#
+# Personal is the stock setup: ~/.claude plus ~/.claude.json. Work gets a separate
+# config dir, ~/.claude-work, selected with CLAUDE_CONFIG_DIR; Claude then keeps
+# that account's credentials, .claude.json (which, under CLAUDE_CONFIG_DIR, lives
+# inside the dir), history and transcripts there instead.
+
+ACCOUNTS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-box/accounts"
+WORK_CONFIG="$HOME/.claude-work"
+CLAUDE_GIT_DIR="$HOME/git"
+
+# Sets $project (the key in ACCOUNTS_FILE) and $project_label (for messages).
+case "$PWD" in
+  "$CLAUDE_GIT_DIR")
+    project=.; project_label="~/git" ;;
+  "$CLAUDE_GIT_DIR"/*)
+    project="${PWD#"$CLAUDE_GIT_DIR"/}"; project="${project%%/*}"
+    project_label="$project" ;;
+  *)
+    project="$PWD"
+    case "$PWD" in
+      "$HOME") project_label="~" ;;
+      "$HOME"/*) project_label="~${PWD#"$HOME"}" ;;
+      *) project_label="$PWD" ;;
+    esac ;;
+esac
+
+saved_account() {
+  [ -r "$ACCOUNTS_FILE" ] || return 0
+  awk -F'\t' -v p="$project" '$1 == p { a = $2 } END { if (a != "") print a }' "$ACCOUNTS_FILE"
+}
+
+save_account() {
+  mkdir -p "$(dirname "$ACCOUNTS_FILE")"
+  local tmp="$ACCOUNTS_FILE.tmp.$$"
+  { if [ -r "$ACCOUNTS_FILE" ]; then awk -F'\t' -v p="$project" '$1 != p' "$ACCOUNTS_FILE"; fi
+    printf '%s\t%s\n' "$project" "$1"; } > "$tmp"
+  mv "$tmp" "$ACCOUNTS_FILE"
+}
+
+# choose_account <prog> <may_prompt>: fills in $account (work|personal) unless the
+# caller already set it from --work/--personal; honours $ask (1 = skip the saved
+# choice). <prog> prefixes messages; <may_prompt> 0 means never ask (e.g.
+# `claude --version`), and asking also needs stdin to be a terminal.
+choose_account() {
+  local prog="$1" may_prompt="$2" reply
+  [ -n "$account" ] && return 0
+  if [ "$ask" = 0 ] || [ "$may_prompt" = 0 ] || [ ! -t 0 ]; then
+    account="$(saved_account)"
+    if [ -n "$account" ]; then
+      [ "$may_prompt" = 1 ] && [ -t 2 ] && \
+        echo "$prog: $account account (saved for $project_label; --ask to change)" >&2
+      return 0
+    fi
+  fi
+  if [ "$may_prompt" = 0 ] || [ ! -t 0 ]; then
+    account=personal
+    return 0
+  fi
+  while :; do
+    read -r -n1 -p "$prog: account for $project_label? w=work p=personal (W/P: this time only) [w]: " reply \
+      || { echo >&2; exit 1; }
+    [ -n "$reply" ] && echo >&2
+    case "$reply" in
+      "" | w) account=work;     save_account work;     return 0 ;;
+      p)      account=personal; save_account personal; return 0 ;;
+      W)      account=work;     return 0 ;;
+      P)      account=personal; return 0 ;;
+    esac
+  done
+}
+
+# Create ~/.claude-work and link the customizations both accounts should share
+# back into ../.claude. Missing links are added on every work launch (so items
+# created later get picked up) and existing entries are never touched, so a real
+# file in place of a link gives work its own copy. Relative links resolve the same
+# on the host and in the box, where ~/.claude is mounted alongside. plugins/ and
+# skills/ aren't shared: they hold account-synced content and host-absolute
+# paths, so each account installs its own.
+seed_work_config() {
+  local shared
+  mkdir -p "$WORK_CONFIG" && chmod 700 "$WORK_CONFIG"
+  for shared in CLAUDE.md settings.json keybindings.json agents commands; do
+    if [ -e "$HOME/.claude/$shared" ] && [ ! -e "$WORK_CONFIG/$shared" ] && [ ! -L "$WORK_CONFIG/$shared" ]; then
+      ln -s "../.claude/$shared" "$WORK_CONFIG/$shared"
+    fi
+  done
+}

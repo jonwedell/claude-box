@@ -13,6 +13,9 @@ shim, PHP, etc.). That saves you from scanning every file to rebuild context.
   than bind-mounting host binaries, which would break isolation.
 - `box-entry` — container entrypoint.
 - `claude-box` — host launcher (symlinked into `~/.local/bin`).
+- `claude-acct` — account-choosing wrapper for plain `claude` on the host
+  (symlinked into `~/.local/bin`, used via `alias claude=claude-acct`).
+- `claude-account` — work/personal account selection, sourced by both launchers.
 
 After changing the `Containerfile`, rebuild with `claude-box --rebuild` and keep
 `README.md` in sync with the change.

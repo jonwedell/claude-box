@@ -56,8 +56,8 @@ the saved choice, and `W`/`P` leaves it alone. `--work` or `--personal` uses tha
 account for one run without asking or saving. Put these flags before any other
 args; they combine with `--rebuild`. With no terminal on stdin, the saved choice
 still applies, and an unsaved project gets personal. The account in use is
-exported into the box as `CLAUDE_BOX_ACCOUNT=work|personal`, e.g. for the status
-line.
+exported into the box as `CLAUDE_ACCOUNT=work|personal`, which the status line
+shows as `WORK` / `PERSONAL`.
 
 - **Personal** is the original setup: `~/.claude` and `~/.claude.json` are
   mounted as always.
@@ -79,6 +79,39 @@ so `~/.claude/status-line.py` is still found). Because the links are relative,
 `plugins/` and `skills/` are deliberately not shared: they hold account-synced
 content and host-absolute install paths, so each account installs its own (the
 plugins enabled in the shared `settings.json` get installed for work too).
+
+### Plain `claude` (outside the box)
+
+`claude-acct` gives the unsandboxed `claude` the same account choice. It's
+symlinked into `~/.local/bin` like `claude-box`, and an alias in
+`~/.bash_aliases` routes the command through it:
+
+```sh
+alias claude="claude-acct"
+```
+
+It shares everything with `claude-box`: the prompt (prefixed `claude:`), the
+saved choices file, the `--work` / `--personal` / `--ask` flags and
+`~/.claude-work`. So a project saved as work in one is work in the other, a single
+`/login` covers the work account in both, and since `~/git` sits at the same path
+in the box, `/resume` sees sessions from both. For work it exports
+`CLAUDE_CONFIG_DIR=~/.claude-work`; for personal it unsets `CLAUDE_CONFIG_DIR`, so
+an inherited value can't leak in. Either way it exports `CLAUDE_ACCOUNT` for the
+status line, then execs the first real `claude` on `PATH` (skipping itself, so a
+`claude` symlink to it can't loop).
+
+Differences from the box:
+
+- It runs anywhere, not only under `~/git`. Outside `~/git` the choice is saved
+  under the directory's full path rather than a project name.
+- It only asks when stdin and stdout are terminals and the command starts a
+  session. `claude -p`, `--version`, `--help` and subcommands (`mcp`, `update`,
+  `doctor`, `config`, `plugin`, …) use the saved account, or personal, silently.
+- The alias only exists in interactive shells, so scripts, IDE extensions and
+  anything else that runs `claude` directly get the stock personal setup. Use
+  `command claude` to bypass the alias by hand.
+
+All of this lives in `claude-account`, a bash file both launchers source.
 
 ## Updating Claude Code
 
@@ -323,6 +356,8 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
 - `box-entry` — container entrypoint (runs `claude` by default; `bash`/`shell` for a shell).
 - `pg-tmp` — spins up a throwaway PostgreSQL for tests (`eval "$(pg-tmp)"`).
 - `claude-box` — host launcher (symlinked into `~/.local/bin`).
+- `claude-acct` — account-choosing wrapper for plain, unsandboxed `claude` (symlinked into `~/.local/bin`, reached via `alias claude=claude-acct`).
+- `claude-account` — account selection shared by both launchers (sourced, not run).
 
 ## Notes
 
