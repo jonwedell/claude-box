@@ -269,18 +269,16 @@ and `claude-box --rebuild`.
 
 ## Java
 
-**OpenJDK 21** and **Ant 1.10** are installed from Ubuntu 24.04's own repos — the
-same packages, and the same version, the host runs. So `java`/`javac` are at
-`/usr/bin` and the JDK at `/usr/lib/jvm/java-21-openjdk-amd64` inside the box
-exactly as outside, and anything hardcoding those paths (or `JAVA_HOME`, which is
-unset on both) works unchanged — the same logic as `python3.12` and `php`. Sharing
-the host's `/usr/lib/jvm` by bind-mount would have been the other option, but that
-breaks the isolation model, so it's installed instead.
+**OpenJDK 25** and **Ant 1.10** are installed from Ubuntu 24.04's own repos, so
+`java`/`javac` are at `/usr/bin` and the JDK at
+`/usr/lib/jvm/java-25-openjdk-amd64`. Sharing the host's `/usr/lib/jvm` by
+bind-mount would have been the other option, but that breaks the isolation model,
+so it's installed instead.
 
-This is a full **build** environment, not just a runtime: the package split
-mirrors the host, with `openjdk-21-jdk-headless` supplying `javac`/`jar` and the
-full `openjdk-21-jre` adding the AWT/Swing native libraries that the Swing apps
-under `dictionary/validator` (mailpad, jedit) link against.
+This is a full **build** environment, not just a runtime: `openjdk-25-jdk-headless`
+supplies `javac`/`jar` and the full `openjdk-25-jre` adds the AWT/Swing native
+libraries that the Swing apps under `dictionary/validator` (mailpad, jedit) link
+against.
 
 Every Java project here builds with a `build.xml` rather than maven or gradle, so
 `ant` is installed and neither of those is. The builds use only core Ant tasks
@@ -301,7 +299,7 @@ host don't drift apart silently.
 `RUSTUP_HOME`/`CARGO_HOME` point at the **host's** paths
 (`~/.rustup`, `~/.cargo`) rather than the container home. Only `~/git` is
 bind-mounted out of that home, so those stay the image's own directories — this
-is the same host-path mirroring as `python3.12`/`php`/`java`, and here it buys
+is the same host-path mirroring as `python3.12`/`php`, and here it buys
 warm builds: cargo's fingerprints hash the absolute paths of `rustc` and of the
 crate sources under `~/.cargo/registry`, so with the paths (and the pinned rustc)
 matching, a `target/` dir built on the host comes up `Fresh` in the box and vice
@@ -382,7 +380,7 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
 
 ## Files
 
-- `Containerfile` — image definition (Ubuntu 24.04 + Python 3.12 / 2.7 + Node 22 + PHP 8.3 + OpenJDK 21 / Ant + Rust 1.93 + PostgreSQL 16 + git / CVS + Claude Code).
+- `Containerfile` — image definition (Ubuntu 24.04 + Python 3.12 / 2.7 + Node 22 + PHP 8.3 + OpenJDK 25 / Ant + Rust 1.93 + PostgreSQL 16 + git / CVS + Claude Code).
 - `box-entry` — container entrypoint (runs `claude` by default; `bash`/`shell` for a shell).
 - `pg-tmp` — spins up a throwaway PostgreSQL for tests (`eval "$(pg-tmp)"`).
 - `claude-box` — host launcher (symlinked into `~/.local/bin`).

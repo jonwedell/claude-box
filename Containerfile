@@ -149,19 +149,17 @@ RUN set -eux; \
     rm -f /tmp/*.deb /tmp/get-pip.py; \
     rm -rf /var/lib/apt/lists/*
 
-# OpenJDK 21 + Ant — mirrors the host, which runs noble's own openjdk-21 packages.
-# Same repo, same version, so java/javac land at /usr/bin and the JDK at
-# /usr/lib/jvm/java-21-openjdk-amd64 exactly as on the host; anything hardcoding
-# either path (or JAVA_HOME) works unchanged. Bind-mounting the host's /usr/lib/jvm
+# OpenJDK 25 + Ant, from noble's own repos, so java/javac land at /usr/bin and the
+# JDK at /usr/lib/jvm/java-25-openjdk-amd64. Bind-mounting the host's /usr/lib/jvm
 # would break the isolation model, so it's installed rather than shared.
-# The package split matches the host: -jdk-headless carries javac/jar (so this is a
-# build environment, not just a runtime) and the full -jre adds the AWT/Swing native
-# libs the Swing apps under dictionary/validator (mailpad, jedit) link against.
+# -jdk-headless carries javac/jar (so this is a build environment, not just a
+# runtime) and the full -jre adds the AWT/Swing native libs the Swing apps under
+# dictionary/validator (mailpad, jedit) link against.
 # ant because every Java project here builds with build.xml, not maven/gradle; their
 # builds use only core tasks plus a local macrodef, so ant-contrib/ant-optional
 # (present on the host but unused) are deliberately left out.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        openjdk-21-jdk-headless openjdk-21-jre ant \
+        openjdk-25-jdk-headless openjdk-25-jre ant \
     && rm -rf /var/lib/apt/lists/*
 
 # Rust — rustup-managed toolchain, pinned to the host's current stable. Bump
@@ -173,7 +171,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # that home, so these stay the image's own directories, and matching the paths
 # means the crate sources cargo records in build artifacts (and the registry cache
 # the launcher mounts in) line up with the host's — the same host-path-mirroring
-# logic as python3.12/php/java. Everything cargo needs to write at runtime lives
+# logic as python3.12/php. Everything cargo needs to write at runtime lives
 # under those two dirs, hence the chown to `ubuntu`.
 # --profile minimal plus clippy/rustfmt mirrors what the host actually uses to
 # build; it drops rust-docs (~150MB of HTML nothing in here reads), the same way
