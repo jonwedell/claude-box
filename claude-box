@@ -11,14 +11,15 @@
 #   cd ~/git/<project> && claude-box "fix the bug"  # with an initial prompt
 #   claude-box bash                                 # shell inside the sandbox
 #   claude-box --rebuild                            # rebuild the image
-#   claude-box --personal | --work [...]            # this account, this run only
+#   claude-box --personal | --work | --work2 [...]  # this account, this run only
 #   claude-box --ask [...]                          # re-ask despite a saved choice
 #
-# The first launch in a project asks which Claude account to use: w/p (or Enter
-# for w) picks work/personal and remembers it for that project, W/P picks it for
-# this run only. Later launches there use the saved account without asking.
+# The first launch in a project asks which Claude account to use: w/s/p (or
+# Enter for w) picks work/work2/personal and remembers it for that project, W/S/P
+# picks it for this run only. Later launches there use the saved account without asking.
 # Personal uses ~/.claude + ~/.claude.json as always; work uses its own config
-# dir, ~/.claude-work, via CLAUDE_CONFIG_DIR (see "Account config" below).
+# dir, ~/.claude-work, via CLAUDE_CONFIG_DIR (see "Account config" below). Work2 is
+# the work login's second organization: ~/.claude-work2, sharing work's sessions.
 set -euo pipefail
 
 IMAGE="claude-box:latest"
@@ -60,6 +61,7 @@ while [ $# -gt 0 ]; do
     --rebuild)  rebuild=1; shift ;;
     --ask)      ask=1; shift ;;
     --work)     account=work; shift ;;
+    --work2)    account=work2; shift ;;
     --personal) account=personal; shift ;;
     *) break ;;
   esac
@@ -139,10 +141,13 @@ envs=( -e "TERM=${TERM:-xterm-256color}" -e "CLAUDE_BOX_CWD=$PWD" -e "CLAUDE_ACC
 # Account config. Personal mounts ~/.claude.json next to ~/.claude, as always.
 # Work mounts ~/.claude-work instead and points CLAUDE_CONFIG_DIR at it (see
 # claude-account); ~/.claude stays mounted so its shared-file symlinks resolve.
-if [ "$account" = work ]; then
-  seed_work_config
+# Work2 does the same with ~/.claude-work2, and mounts ~/.claude-work too because
+# its sessions are symlinks into it.
+prepare_account_config
+if [ -n "$config_dir" ]; then
   mounts+=( -v "$WORK_CONFIG:$HOMEDIR/.claude-work" )
-  envs+=( -e "CLAUDE_CONFIG_DIR=$HOMEDIR/.claude-work" )
+  [ "$account" = work2 ] && mounts+=( -v "$WORK2_CONFIG:$HOMEDIR/.claude-work2" )
+  envs+=( -e "CLAUDE_CONFIG_DIR=$HOMEDIR/$(basename "$config_dir")" )
 else
   [ -e "$HOME/.claude.json" ] && mounts+=( -v "$HOME/.claude.json:$HOMEDIR/.claude.json" )
 fi

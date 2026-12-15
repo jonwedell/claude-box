@@ -5,19 +5,25 @@
 # Choices are remembered per project: the top-level dir under ~/git, so a launch
 # from any subdir shares one answer, or for a dir outside ~/git (plain `claude`
 # only; claude-box refuses to run there) its full path. They're kept in a
-# tab-separated "<project>\t<account>" file. Precedence: --work / --personal
-# (this run only, never saved) > the saved choice (unless --ask) > asking. At the
-# prompt, lowercase w/p (Enter = w) saves the answer for the project, and
-# uppercase W/P uses it this once (e.g. for a repo you work on with both). When
-# asking isn't possible, an unsaved project gets personal.
+# tab-separated "<project>\t<account>" file. Precedence: --work / --work2 /
+# --personal (this run only, never saved) > the saved choice (unless --ask) >
+# asking. At the prompt, lowercase w/s/p (Enter = w) saves the answer for the
+# project, and uppercase W/S/P uses it this once (e.g. for a repo you work on with
+# several). When asking isn't possible, an unsaved project gets personal.
 #
 # Personal is the stock setup: ~/.claude plus ~/.claude.json. Work gets a separate
 # config dir, ~/.claude-work, selected with CLAUDE_CONFIG_DIR; Claude then keeps
 # that account's credentials, .claude.json (which, under CLAUDE_CONFIG_DIR, lives
 # inside the dir), history and transcripts there instead.
+#
+# Work2 is the same work login under its second organization (a login is tied to
+# one org, so each needs its own credentials). Its config dir, ~/.claude-work2,
+# has its own credentials and .claude.json, but its sessions are symlinks into
+# ~/.claude-work, so /resume and prompt history are common to both.
 
 ACCOUNTS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/claude-box/accounts"
 WORK_CONFIG="$HOME/.claude-work"
+WORK2_CONFIG="$HOME/.claude-work2"
 CLAUDE_GIT_DIR="$HOME/git"
 
 # Sets $project (the key in ACCOUNTS_FILE) and $project_label (for messages).
@@ -49,8 +55,8 @@ save_account() {
   mv "$tmp" "$ACCOUNTS_FILE"
 }
 
-# choose_account <prog> <may_prompt>: fills in $account (work|personal) unless the
-# caller already set it from --work/--personal; honours $ask (1 = skip the saved
+# choose_account <prog> <may_prompt>: fills in $account (work|work2|personal) unless
+# the caller already set it from --work/--work2/--personal; honours $ask (1 = skip the saved
 # choice). <prog> prefixes messages; <may_prompt> 0 means never ask (e.g.
 # `claude --version`), and asking also needs stdin to be a terminal.
 choose_account() {
@@ -69,31 +75,67 @@ choose_account() {
     return 0
   fi
   while :; do
-    read -r -n1 -p "$prog: account for $project_label? w=work p=personal (W/P: this time only) [w]: " reply \
+    read -r -n1 -p "$prog: account for $project_label? w=work s=work2 p=personal (W/S/P: this time only) [w]: " reply \
       || { echo >&2; exit 1; }
     [ -n "$reply" ] && echo >&2
     case "$reply" in
       "" | w) account=work;     save_account work;     return 0 ;;
+      s)      account=work2;    save_account work2;    return 0 ;;
       p)      account=personal; save_account personal; return 0 ;;
       W)      account=work;     return 0 ;;
+      S)      account=work2;    return 0 ;;
       P)      account=personal; return 0 ;;
     esac
   done
 }
 
-# Create ~/.claude-work and link the customizations both accounts should share
+# Create a work config dir (<dir>: $WORK_CONFIG or $WORK2_CONFIG) and link the customizations both accounts should share
 # back into ../.claude. Missing links are added on every work launch (so items
 # created later get picked up) and existing entries are never touched, so a real
 # file in place of a link gives work its own copy. Relative links resolve the same
 # on the host and in the box, where ~/.claude is mounted alongside. plugins/ and
 # skills/ aren't shared: they hold account-synced content and host-absolute
 # paths, so each account installs its own.
-seed_work_config() {
-  local shared
-  mkdir -p "$WORK_CONFIG" && chmod 700 "$WORK_CONFIG"
+seed_config() {
+  local dir="$1" shared
+  mkdir -p "$dir" && chmod 700 "$dir"
   for shared in CLAUDE.md settings.json keybindings.json agents commands; do
-    if [ -e "$HOME/.claude/$shared" ] && [ ! -e "$WORK_CONFIG/$shared" ] && [ ! -L "$WORK_CONFIG/$shared" ]; then
-      ln -s "../.claude/$shared" "$WORK_CONFIG/$shared"
+    if [ -e "$HOME/.claude/$shared" ] && [ ! -e "$dir/$shared" ] && [ ! -L "$dir/$shared" ]; then
+      ln -s "../.claude/$shared" "$dir/$shared"
     fi
   done
+}
+
+# Link work2's sessions to work's: transcripts (projects/), prompt history, and the
+# per-session data that /resume and /rewind need. The targets are created first, so
+# Claude never finds one missing and makes a separate copy in work2. Credentials,
+# .claude.json, and the state of running processes (sessions/, daemon/, jobs/) stay
+# per account.
+link_work2_sessions() {
+  local shared
+  for shared in projects file-history paste-cache tasks plans; do
+    mkdir -p "$WORK_CONFIG/$shared"
+  done
+  [ -e "$WORK_CONFIG/history.jsonl" ] || (umask 077; : >> "$WORK_CONFIG/history.jsonl")
+  for shared in projects file-history paste-cache tasks plans history.jsonl; do
+    if [ ! -e "$WORK2_CONFIG/$shared" ] && [ ! -L "$WORK2_CONFIG/$shared" ]; then
+      ln -s "../.claude-work/$shared" "$WORK2_CONFIG/$shared"
+    fi
+  done
+}
+
+# prepare_account_config: sets $config_dir to the chosen account's CLAUDE_CONFIG_DIR,
+# creating it if needed, or to "" for personal, which uses Claude's defaults.
+prepare_account_config() {
+  config_dir=""
+  case "$account" in
+    work)
+      config_dir="$WORK_CONFIG"
+      seed_config "$WORK_CONFIG" ;;
+    work2)
+      config_dir="$WORK2_CONFIG"
+      seed_config "$WORK_CONFIG"
+      seed_config "$WORK2_CONFIG"
+      link_work2_sessions ;;
+  esac
 }

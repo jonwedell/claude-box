@@ -8,7 +8,7 @@ credentials or host root.
 
 | Concern | How it's handled |
 | --- | --- |
-| Home-dir secrets (`~/.ssh`, `~/.aws`, `~/.config/gh`, browser data, …) | Not mounted into the container, so they don't exist inside it. Only `~/git`, Claude's own config (`~/.claude`, plus `~/.claude.json` or `~/.claude-work` depending on the [account](#accounts), and `~/.gitconfig`), two project config files (`~/mailpad.properties`, `~/validator.properties` — see [Home-level config](#home-level-config)), two build caches (`~/.local/share/uv`, the cache subdirs of `~/.cargo` — see [Rust](#rust)) and, when it's mounted on the host, the BMRB share (`~/mnt/BMRB` → `/projects/BMRB`, read-only) are mounted. |
+| Home-dir secrets (`~/.ssh`, `~/.aws`, `~/.config/gh`, browser data, …) | Not mounted into the container, so they don't exist inside it. Only `~/git`, Claude's own config (`~/.claude`, plus `~/.claude.json`, `~/.claude-work` or both work dirs depending on the [account](#accounts), and `~/.gitconfig`), two project config files (`~/mailpad.properties`, `~/validator.properties` — see [Home-level config](#home-level-config)), two build caches (`~/.local/share/uv`, the cache subdirs of `~/.cargo` — see [Rust](#rust)) and, when it's mounted on the host, the BMRB share (`~/mnt/BMRB` → `/projects/BMRB`, read-only) are mounted. |
 | Passwordless `sudo` / host root | Rootless Podman + a non-root container user (`ubuntu`, UID 1000). There is no `sudo` binary in the image, and even container-root maps to your unprivileged user on the host. |
 | File ownership | `--userns=keep-id` maps your host UID 1000 onto the container's UID 1000, so files Claude writes under `~/git` are owned by **you** on the host. Your IDE sees live diffs and edits them with no friction. |
 | Network | Unrestricted (exfiltration isn't a concern for these mostly-public repos). |
@@ -21,7 +21,7 @@ claude-box                 # launch Claude with --dangerously-skip-permissions
 claude-box "fix the bug"   # ... with an initial prompt
 claude-box bash            # shell inside the sandbox (poke around / debug)
 claude-box --rebuild       # rebuild the image (and upgrade Claude Code)
-claude-box --personal ...  # this account for this run only (also --work)
+claude-box --personal ...  # this account for this run only (also --work, --work2)
 claude-box --ask ...       # re-ask, ignoring the project's saved account
 ```
 
@@ -32,32 +32,34 @@ claude-box --ask ...       # re-ask, ignoring the project's saved account
 The first launch in a project asks which Claude account to use:
 
 ```
-claude-box: account for bmrb-extract? w=work p=personal (W/P: this time only) [w]:
+claude-box: account for bmrb-extract? w=work s=work2 p=personal (W/S/P: this time only) [w]:
 ```
 
 | Key | Account | Remembered? |
 | --- | --- | --- |
 | `w` or Enter | work | yes |
+| `s` | work2 (the work login's second organization) | yes |
 | `p` | personal | yes |
 | `W` | work | no, this run only |
+| `S` | work2 | no, this run only |
 | `P` | personal | no, this run only |
 
 A remembered choice is used silently on every later launch in that project,
 with a one-line `claude-box: work account (saved for bmrb-extract; --ask to
 change)` note. A "project" is the top-level directory under `~/git`, so launching
 from `~/git/bmrb-extract/src` uses `bmrb-extract`'s choice, and `~/git` itself
-counts as one project of its own. For a repo you use with both accounts (like this
-one), answer with `W`/`P` each time and nothing is saved.
+counts as one project of its own. For a repo you use with several accounts (like this
+one), answer with `W`/`S`/`P` each time and nothing is saved.
 
 Choices live in `~/.config/claude-box/accounts` (`$XDG_CONFIG_HOME` is honoured),
 one `<project><TAB><account>` line each. Edit or delete lines there to forget a
-choice, or run `claude-box --ask` to be asked again: answering `w`/`p` replaces
-the saved choice, and `W`/`P` leaves it alone. `--work` or `--personal` uses that
+choice, or run `claude-box --ask` to be asked again: answering `w`/`s`/`p` replaces
+the saved choice, and `W`/`S`/`P` leaves it alone. `--work`, `--work2` or `--personal` uses that
 account for one run without asking or saving. Put these flags before any other
 args; they combine with `--rebuild`. With no terminal on stdin, the saved choice
 still applies, and an unsaved project gets personal. The account in use is
-exported into the box as `CLAUDE_ACCOUNT=work|personal`, which the status line
-shows as `WORK` / `PERSONAL`.
+exported into the box as `CLAUDE_ACCOUNT=work|work2|personal`, which the status line
+shows as `WORK` / `WORK2` / `PERSONAL`.
 
 - **Personal** is the original setup: `~/.claude` and `~/.claude.json` are
   mounted as always.
@@ -67,6 +69,10 @@ shows as `WORK` / `PERSONAL`.
   inside the dir under `CLAUDE_CONFIG_DIR`), history, transcripts, plugins. The
   first work launch therefore runs Claude's onboarding and `/login`. Sign in with
   the work account; after that the login persists like the personal one.
+- **Work2** is the same work account signed in to its second organization, which
+  has its own plan and usage limits. A Claude login is tied to one organization, so
+  it gets its own config dir, `~/.claude-work2`, with its own credentials and
+  `.claude.json`. See [Second work organization](#second-work-organization).
 
 The customizations you want on both accounts (`CLAUDE.md`, `settings.json`, and
 `keybindings.json`, `agents/` and `commands/` if they exist) are **relative
@@ -80,6 +86,30 @@ so `~/.claude/status-line.py` is still found). Because the links are relative,
 content and host-absolute install paths, so each account installs its own (the
 plugins enabled in the shared `settings.json` get installed for work too).
 
+### Second work organization
+
+To sign in, switch to the second organization on claude.ai first, then run this and
+check that it reports the right `orgName`:
+
+```sh
+claude --work2 auth login
+claude --work2 auth status
+```
+
+Sessions are shared with work: `projects/` (transcripts), `history.jsonl`,
+`file-history/`, `paste-cache/`, `tasks/` and `plans/` in `~/.claude-work2` are
+relative symlinks into `../.claude-work`, created on each work2 launch when missing.
+So `/resume` lists the same sessions under either, and the box mounts both dirs in
+work2 mode. Things to know:
+
+- Claude records which organization started a session. Resuming it under the other
+  one may ask which account to use, and an organization's policy can forbid it.
+- Don't have one session open under both accounts at once: both would append to the
+  same transcript. Running-process state (`sessions/`, `daemon/`, `jobs/`) isn't
+  shared, so neither side is sure to notice the other.
+- `.claude.json` isn't shared, so user-scope MCP servers and folder trust have to be
+  set up once more for work2.
+
 ### Plain `claude` (outside the box)
 
 `claude-acct` gives the unsandboxed `claude` the same account choice. It's
@@ -91,11 +121,11 @@ alias claude="claude-acct"
 ```
 
 It shares everything with `claude-box`: the prompt (prefixed `claude:`), the
-saved choices file, the `--work` / `--personal` / `--ask` flags and
-`~/.claude-work`. So a project saved as work in one is work in the other, a single
-`/login` covers the work account in both, and since `~/git` sits at the same path
+saved choices file, the `--work` / `--work2` / `--personal` / `--ask` flags
+and the work config dirs. So a project saved as work in one is work in the other, a single
+`/login` per work organization covers both, and since `~/git` sits at the same path
 in the box, `/resume` sees sessions from both. For work it exports
-`CLAUDE_CONFIG_DIR=~/.claude-work`; for personal it unsets `CLAUDE_CONFIG_DIR`, so
+`CLAUDE_CONFIG_DIR=~/.claude-work` (or `~/.claude-work2`); for personal it unsets `CLAUDE_CONFIG_DIR`, so
 an inherited value can't leak in. Either way it exports `CLAUDE_ACCOUNT` for the
 status line, then execs the first real `claude` on `PATH` (skipping itself, so a
 `claude` symlink to it can't loop).
@@ -365,7 +395,7 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
   can commit but can't push. To allow pushing, mount a narrowly-scoped token
   rather than your SSH key.
 - Your Claude login persists across runs because the account's config
-  (`~/.claude` + `~/.claude.json`, or `~/.claude-work`) is mounted read-write.
+  (`~/.claude` + `~/.claude.json`, or the work config dirs) is mounted read-write.
 - Because `~/.claude` is mounted, anything your host settings point at runs
   inside the box too — including a custom `statusLine` command. Those hooks
   execute against the *image's* PATH, not the host's, so the interpreters they

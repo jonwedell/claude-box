@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# claude-acct: run plain (unsandboxed) Claude Code on the work or personal
+# claude-acct: run plain (unsandboxed) Claude Code on the work, work2 or personal
 # account, chosen per project exactly like claude-box (same prompt, same saved
-# choices, same ~/.claude-work). Meant to be reached through an alias in an
+# choices, same config dirs). Meant to be reached through an alias in an
 # interactive shell:
 #
 #   alias claude=claude-acct
@@ -9,7 +9,7 @@
 # so typing `claude` picks the account while scripts, IDE extensions and anything
 # else that runs the real binary keep its stock (personal) behaviour.
 #
-# Usage: claude-acct [--work | --personal | --ask] [claude args...]
+# Usage: claude-acct [--work | --work2 | --personal | --ask] [claude args...]
 #
 # It only ever asks when stdin and stdout are terminals and the command starts a
 # session: `claude -p`, `--version`, `--help` and subcommands such as `claude mcp`
@@ -24,6 +24,7 @@ ask=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --work)     account=work; shift ;;
+    --work2)    account=work2; shift ;;
     --personal) account=personal; shift ;;
     --ask)      ask=1; shift ;;
     *) break ;;
@@ -60,9 +61,9 @@ done
 [ -n "$real" ] || { echo "claude-acct: no claude found on PATH" >&2; exit 127; }
 
 export CLAUDE_ACCOUNT="$account"
-if [ "$account" = work ]; then
-  seed_work_config
-  export CLAUDE_CONFIG_DIR="$WORK_CONFIG"
+prepare_account_config
+if [ -n "$config_dir" ]; then
+  export CLAUDE_CONFIG_DIR="$config_dir"
 else
   unset CLAUDE_CONFIG_DIR
 fi
