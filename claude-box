@@ -138,6 +138,24 @@ mounts=( -v "$GIT_DIR:$GIT_DIR" )
 # cd-ing in the entrypoint sidesteps that and behaves identically on Linux.
 envs=( -e "TERM=${TERM:-xterm-256color}" -e "CLAUDE_BOX_CWD=$PWD" -e "CLAUDE_ACCOUNT=$account" )
 
+# Run in the host's time zone instead of the image's UTC, so times Claude shows
+# (usage-limit resets, etc.) match plain `claude`. Passed as a zone *name* in TZ,
+# which Node and glibc both honor, resolved against the image's own tzdata (a
+# dependency of python3.12). The name comes from the host's $TZ if set, else from
+# the /etc/localtime symlink, whose target ends in .../zoneinfo/<Zone> on Linux
+# (/usr/share/zoneinfo) and macOS (/var/db/timezone/zoneinfo) alike. Not
+# `podman run --tz=local`: on macOS that resolves inside the podman VM, not the Mac.
+host_tz="${TZ:-}"
+host_tz="${host_tz#:}"
+if [ -z "$host_tz" ] && [ -L /etc/localtime ]; then
+  host_tz="$(readlink /etc/localtime)"
+  case "$host_tz" in
+    */zoneinfo/*) host_tz="${host_tz##*/zoneinfo/}" ;;
+    *) host_tz="" ;;
+  esac
+fi
+[ -n "$host_tz" ] && envs+=( -e "TZ=$host_tz" )
+
 # Account config. Personal mounts ~/.claude.json next to ~/.claude, as always.
 # Work mounts ~/.claude-work instead and points CLAUDE_CONFIG_DIR at it (see
 # claude-account); ~/.claude stays mounted so its shared-file symlinks resolve.

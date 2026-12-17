@@ -400,6 +400,12 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
   use have to exist here: `jq` is installed for exactly this reason (the
   status-line script parses Claude's JSON with it). A helper that shells out to
   something the image lacks fails silently and the status line just degrades.
+- **Time zone**: the image itself is UTC, but the launcher passes the host's
+  zone name in as `TZ` (from the host's `$TZ`, else the `/etc/localtime`
+  symlink), so times Claude prints — usage-limit resets and the like — match
+  plain `claude`. It is a name rather than `podman run --tz=local` because on
+  macOS `local` would mean the podman VM's zone, not the Mac's. The zone files
+  come from the image's `tzdata`, which python3.12 already depends on.
 - The image sets `CLAUDE_BOX=1` as a cheap marker so Claude can tell it's in the
   sandbox (test `$CLAUDE_BOX`, no process spawned) — used by the global
   `~/.claude/CLAUDE.md` note to know that `pg-tmp` and the pre-baked toolchain
