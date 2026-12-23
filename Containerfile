@@ -1,31 +1,31 @@
 # claude-box: a rootless-Podman sandbox for running Claude Code unattended.
 #
-# Base is Ubuntu 24.04 specifically so that python3.12 lives at
-# /usr/bin/python3.12 — the same path your host used to create its venvs.
+# Base is Ubuntu 26.04, matching the host, specifically so that python3.14 lives at
+# /usr/bin/python3.14 — the same path your host used to create its venvs.
 # That makes `source venv/bin/activate` work unchanged inside the box
 # (the venv's bin/python symlink and pyvenv.cfg base-executable both point
-# at /usr/bin/python3.12).
+# at /usr/bin/python3.14).
 #
 # The host UID (1000) maps to Ubuntu's built-in `ubuntu` user (also UID 1000)
 # via `--userns=keep-id`, so files Claude writes under ~/git are owned by you
 # on the host and your IDE edits them with no ownership friction.
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# python3.12 + venv/pip   - matches host interpreter path for venv compatibility
+# python3.14 + venv/pip   - matches host interpreter path for venv compatibility
 # git / cvs               - repo operations
 # ripgrep                 - Claude's search tooling
 # less / procps           - pager + process tools Claude shells out to
 # jq                      - needed by ~/.claude/statusline.sh (mounted from the
 #                           host), which parses Claude's status-line JSON with it
 # ca-certificates/curl/gnupg - TLS + NodeSource setup
-# nodejs (22.x, NodeSource) - runtime for Claude Code
+# nodejs (24.x, NodeSource) - runtime for Claude Code
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl gnupg \
-        python3.12 python3.12-venv python3-pip \
+        python3.14 python3.14-venv python3-pip \
         git cvs ripgrep less procps jq \
-    && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/*
 
@@ -39,7 +39,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.7.19 /uv /uvx /usr/local/bin/
 # rendering. The chrome-headless shim (CHROME_BIN below) adds the flags a
 # containerized Chrome requires, so karma.conf's `browsers: ['Chrome']` works.
 #
-# amd64 only: Google publishes no Linux arm64 Chrome build, and noble's
+# amd64 only: Google publishes no Linux arm64 Chrome build, and Ubuntu's
 # `chromium-browser` is just a snap-transitional stub (snapd can't run here), so
 # on an Apple-Silicon host the whole layer is skipped rather than failing the
 # build. Everything else in the image is arch-independent; the shim prints a
@@ -60,25 +60,25 @@ RUN set -eux; \
 COPY chrome-headless /usr/local/bin/chrome-headless
 RUN chmod +x /usr/local/bin/chrome-headless
 
-# PHP 8.3 — matches the host's /usr/bin/php (PHP 8.3.x). Ubuntu 24.04 ships
-# PHP 8.3 in its own repos at the same /usr/bin/php path, so php scripts and
-# tooling run unchanged inside the box, the same way python3.12 does.
-# php8.3-cli pulls the interpreter and php8.3-fpm the FastCGI runtime; the
+# PHP 8.5 — matches the host's /usr/bin/php (PHP 8.5.x). Ubuntu 26.04 ships
+# PHP 8.5 in its own repos at the same /usr/bin/php path, so php scripts and
+# tooling run unchanged inside the box, the same way python3.14 does.
+# php8.5-cli pulls the interpreter and php8.5-fpm the FastCGI runtime; the
 # extension set mirrors what the host projects actually use (pgsql/sqlite3 for
 # DB access, gd for images, zip for archives). composer handles dependencies.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        php8.3-cli php8.3-common php8.3-fpm \
-        php8.3-pgsql php8.3-sqlite3 php8.3-gd php8.3-zip \
+        php8.5-cli php8.5-common php8.5-fpm \
+        php8.5-pgsql php8.5-sqlite3 php8.5-gd php8.5-zip \
         composer \
     && rm -rf /var/lib/apt/lists/*
 
-# PostgreSQL 16 server for ephemeral test databases. Not a persistent service:
+# PostgreSQL 18 server for ephemeral test databases. Not a persistent service:
 # the `pg-tmp` helper inits a throwaway cluster in a mktemp dir with `trust`
 # auth, listening only on a unix socket in /tmp, and it vanishes with the
-# container. Ubuntu 24.04 ships PostgreSQL 16; its server binaries live under
-# /usr/lib/postgresql/16/bin (not on PATH), which pg-tmp calls directly. Runs
+# container. Ubuntu 26.04 ships PostgreSQL 18; its server binaries live under
+# /usr/lib/postgresql/18/bin (not on PATH), which pg-tmp calls directly. Runs
 # as `ubuntu` — postgres refuses to run as root anyway, and initdb/pg_ctl are
-# happy as an ordinary user against a data dir it owns. php8.3-pgsql (above)
+# happy as an ordinary user against a data dir it owns. php8.5-pgsql (above)
 # and postgresql-client cover the client side.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         postgresql postgresql-client \
@@ -89,18 +89,18 @@ RUN chmod +x /usr/local/bin/pg-tmp
 # C toolchain + headers for building native extensions from source — pip/uv fall
 # back to compiling when a project pins a version with no manylinux wheel (e.g.
 # psycopg2, which needs libpq-dev's pg_config and libpq headers, plus Python.h
-# from python3.12-dev). libpq-dev is interpreter-agnostic, so it also covers
+# from python3.14-dev). libpq-dev is interpreter-agnostic, so it also covers
 # python2 builds; the py2 headers come from jammy in the layer below. Kept as its
 # own layer, after the language runtimes, so adding to it doesn't invalidate them.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential libpq-dev python3.12-dev \
+        build-essential libpq-dev python3.14-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Python 2.7 — noble dropped python2 from its own repos, so pull jammy's .debs
-# (python2.7 2.7.18-13ubuntu1.5). Jammy and noble both ship libssl3/openssl 3.0
-# and jammy's build is patched for it, so ssl/hashlib work (a from-source 2.7.18
-# would not, since upstream 2.7 predates openssl 3.0). Noble's time_t64 transition
-# renamed only libdb5.3 -> libdb5.3t64 among the deps we need; it still provides
+# Python 2.7 — Ubuntu dropped python2 from its repos after jammy, so pull jammy's .debs
+# (python2.7 2.7.18-13ubuntu1.5). Jammy and resolute (26.04) both ship openssl 3.x
+# as libssl.so.3 and jammy's build is patched for it, so ssl/hashlib work (a from-source 2.7.18
+# would not, since upstream 2.7 predates openssl 3.0). The time_t64 transition
+# renamed libdb5.3 -> libdb5.3t64 (among others); that still provides
 # libdb-5.3.so, so we install it first and --force-depends past the one jammy
 # Depends line that still names the pre-t64 package. `apt-get download` (not a
 # full jammy pin) resolves the current jammy version and grabs *only* these seven
@@ -113,7 +113,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # unpacked in the same step as the runtime or the versions can skew. jammy-security
 # is listed alongside jammy so every one of them resolves to the patched
 # 2.7.18-13ubuntu1.5 (plain `jammy` alone still offers 13ubuntu1). libexpat1-dev
-# is noble's and satisfies the one build-dep the py2 headers name.
+# is resolute's and satisfies the one build-dep the py2 headers name.
 #
 # Mirror depends on the arch: archive/security.ubuntu.com carry only amd64/i386,
 # every other port (arm64 on Apple Silicon) lives on ports.ubuntu.com. Jammy
@@ -149,7 +149,7 @@ RUN set -eux; \
     rm -f /tmp/*.deb /tmp/get-pip.py; \
     rm -rf /var/lib/apt/lists/*
 
-# OpenJDK 25 + Ant, from noble's own repos, so java/javac land at /usr/bin and the
+# OpenJDK 25 + Ant, from Ubuntu's own repos, so java/javac land at /usr/bin and the
 # JDK at /usr/lib/jvm/java-25-openjdk-amd64. Bind-mounting the host's /usr/lib/jvm
 # would break the isolation model, so it's installed rather than shared.
 # -jdk-headless carries javac/jar (so this is a build environment, not just a
@@ -171,7 +171,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # that home, so these stay the image's own directories, and matching the paths
 # means the crate sources cargo records in build artifacts (and the registry cache
 # the launcher mounts in) line up with the host's — the same host-path-mirroring
-# logic as python3.12/php. Everything cargo needs to write at runtime lives
+# logic as python3.14/php. Everything cargo needs to write at runtime lives
 # under those two dirs, hence the chown to `ubuntu`.
 # --profile minimal plus clippy/rustfmt mirrors what the host actually uses to
 # build; it drops rust-docs (~150MB of HTML nothing in here reads), the same way
@@ -244,10 +244,16 @@ ENV DISABLE_AUTOUPDATER=1 \
     CHROME_BIN=/usr/local/bin/chrome-headless \
     PATH="/home/ubuntu/.local/bin:${CARGO_HOME}/bin:${PATH}"
 
+# Instructions for Claude about the sandbox itself (toolchain, no sudo, pg-tmp...).
+# /etc/claude-code/CLAUDE.md is Claude Code's machine-wide memory file, so every
+# session in the box loads it, whichever account is mounted, while plain `claude`
+# on the host never sees it. Keep its versions in step with the layers above.
+COPY --chmod=644 box-CLAUDE.md /etc/claude-code/CLAUDE.md
+
 COPY box-entry /usr/local/bin/box-entry
 RUN chmod +x /usr/local/bin/box-entry
 
-# Ubuntu 24.04 ships a non-root `ubuntu` user at UID 1000. Never run as root.
+# Ubuntu 26.04 ships a non-root `ubuntu` user at UID 1000. Never run as root.
 USER ubuntu
 WORKDIR /home/ubuntu
 ENTRYPOINT ["/usr/local/bin/box-entry"]

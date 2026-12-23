@@ -186,10 +186,10 @@ Apple Silicon (arm64)** via `podman machine`, with two differences the
 
 | | Linux amd64 | macOS arm64 |
 | --- | --- | --- |
-| Google Chrome | installed | **skipped** — Google publishes no Linux arm64 build, and noble's `chromium-browser` is only a snap stub. `chrome-headless` exits 127 with an explanation. |
+| Google Chrome | installed | **skipped** — Google publishes no Linux arm64 build, and Ubuntu's `chromium-browser` is only a snap stub. `chrome-headless` exits 127 with an explanation. |
 | Python 2.7 jammy `.deb`s | `archive`/`security.ubuntu.com` | `ports.ubuntu.com/ubuntu-ports` (arm64 and the other ports live there, not on `archive`) |
 
-Everything else — python3.12, node, PHP, PostgreSQL, the build toolchain, uv —
+Everything else — python3.14, node, PHP, PostgreSQL, the build toolchain, uv —
 is arch-independent and behaves the same. File ownership works on macOS too:
 podman machine maps container UID 1000 back to your macOS UID, so files Claude
 writes under `~/git` still show up owned by you.
@@ -205,10 +205,10 @@ Linux.
 
 ## Python / venvs
 
-The image is **Ubuntu 24.04** specifically so `python3.12` lives at
-`/usr/bin/python3.12` — the same path the **Linux** host used to create its
+The image is **Ubuntu 26.04**, the same release as the Linux host, specifically so `python3.14` lives at
+`/usr/bin/python3.14` — the same path the **Linux** host used to create its
 venvs. That means `source venv/bin/activate` works unchanged inside the box for
-the Flask projects. `python3.12-venv` and `pip` are installed so new venvs can
+the Flask projects. `python3.14-venv` and `pip` are installed so new venvs can
 be created in-container too.
 
 That venv-sharing trick is Linux-only. Each machine has its own `~/git`
@@ -224,12 +224,12 @@ environment from `uv.lock` on demand.
 
 ### Python 2
 
-Ubuntu 24.04 removed Python 2 from its own repos, so `python2.7` (plus `python2`
+Ubuntu dropped Python 2 from its repos after jammy, so `python2.7` (plus `python2`
 and `pip2`) is pulled from **jammy** (22.04)'s `.deb`s (from `archive.ubuntu.com`
 on amd64, `ports.ubuntu.com` on arm64 — see above) — version
-`2.7.18-13ubuntu1.5` — which is patched for OpenSSL 3.0. Both jammy and noble
-ship `libssl3`, so `ssl`/`hashlib` work (a from-source 2.7.18 build would not,
-as upstream 2.7 predates OpenSSL 3.0). The only friction is noble's `time_t64`
+`2.7.18-13ubuntu1.5` — which is patched for OpenSSL 3.0. Both jammy and resolute
+(26.04) ship OpenSSL 3.x as `libssl.so.3`, so `ssl`/`hashlib` work (a from-source 2.7.18 build would not,
+as upstream 2.7 predates OpenSSL 3.0). The only friction is the `time_t64`
 transition, which renamed `libdb5.3` → `libdb5.3t64`; it still provides
 `libdb-5.3.so`, so the build installs that lib and `--force-depends` past the
 one stale jammy dependency name. `apt-get download` fetches only those seven
@@ -252,24 +252,24 @@ Linux box's path. Because that puts the cache on the same
 `~/git` bind-mount as project `.venv`s, uv can **hardlink** wheels into venvs
 (fast) both inside and outside the box, instead of falling back to copying.
 Venvs on the system
-`/usr/bin/python3.12` are fully portable between host and box; a venv pinned to
+`/usr/bin/python3.14` are fully portable between host and box; a venv pinned to
 a **uv-managed** interpreter hardcodes a home-relative path, so since the
 container's home differs (`/home/ubuntu`) it may need a `uv sync` to repair
 inside the box. Normal `uv run` / `uv sync` / `uv add` handle this automatically.
 
 ## PHP
 
-**PHP 8.3** (`cli` + `fpm`) is installed via Ubuntu 24.04's own repos, landing
-at `/usr/bin/php` — the same path as the host's `php` (8.3.x) — so php scripts
-run unchanged inside the box, the same logic as `python3.12`. The bundled
+**PHP 8.5** (`cli` + `fpm`) is installed via Ubuntu 26.04's own repos, landing
+at `/usr/bin/php` — the same path as the host's `php` (8.5.x) — so php scripts
+run unchanged inside the box, the same logic as `python3.14`. The bundled
 extensions mirror what the host projects use (`pgsql`, `sqlite3`, `gd`, `zip`)
 along with `composer` for dependency management. If a project needs an extension
-that isn't bundled, add the matching `php8.3-*` package to the `Containerfile`
+that isn't bundled, add the matching `php8.5-*` package to the `Containerfile`
 and `claude-box --rebuild`.
 
 ## Java
 
-**OpenJDK 25** and **Ant 1.10** are installed from Ubuntu 24.04's own repos, so
+**OpenJDK 25** and **Ant 1.10** are installed from Ubuntu 26.04's own repos, so
 `java`/`javac` are at `/usr/bin` and the JDK at
 `/usr/lib/jvm/java-25-openjdk-amd64`. Sharing the host's `/usr/lib/jvm` by
 bind-mount would have been the other option, but that breaks the isolation model,
@@ -299,7 +299,7 @@ host don't drift apart silently.
 `RUSTUP_HOME`/`CARGO_HOME` point at the **host's** paths
 (`~/.rustup`, `~/.cargo`) rather than the container home. Only `~/git` is
 bind-mounted out of that home, so those stay the image's own directories — this
-is the same host-path mirroring as `python3.12`/`php`, and here it buys
+is the same host-path mirroring as `python3.14`/`php`, and here it buys
 warm builds: cargo's fingerprints hash the absolute paths of `rustc` and of the
 crate sources under `~/.cargo/registry`, so with the paths (and the pinned rustc)
 matching, a `target/` dir built on the host comes up `Fresh` in the box and vice
@@ -334,7 +334,7 @@ is missing on the host, the launcher just skips it.
 
 ## PostgreSQL (ephemeral test databases)
 
-**PostgreSQL 16** (server + client) is installed for tests that need a real
+**PostgreSQL 18** (server + client) is installed for tests that need a real
 Postgres. It is **not** a persistent service — the `pg-tmp` helper spins up a
 throwaway cluster in a `mktemp` data dir with `trust` auth, listening only on a
 unix socket in `/tmp`, and everything vanishes when the container exits. It runs
@@ -348,14 +348,14 @@ psql -c 'select version();'
 
 `pg-tmp` prints the `export`s to stdout and all progress to stderr, so it's safe
 to `eval`. For pg-specific behaviour this is the way; if a suite can run on
-SQLite instead, `php8.3-sqlite3` is already installed and needs no setup.
+SQLite instead, `php8.5-sqlite3` is already installed and needs no setup.
 
 ## Build toolchain
 
-`build-essential` (gcc/g++/make/libc headers), `libpq-dev`, and `python3.12-dev`
+`build-essential` (gcc/g++/make/libc headers), `libpq-dev`, and `python3.14-dev`
 are installed so packages without a usable wheel can be compiled in place — most
 often `psycopg2`, which needs `pg_config` and the libpq headers from `libpq-dev`
-plus `Python.h` from `python3.12-dev` (or `python2.7-dev` for the py2 build).
+plus `Python.h` from `python3.14-dev` (or `python2.7-dev` for the py2 build).
 `libpq-dev` is interpreter-agnostic and serves both. Since there is no `sudo` in the box,
 anything else a source build needs has to be added to the `Containerfile`
 followed by a `claude-box --rebuild`.
@@ -380,8 +380,9 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
 
 ## Files
 
-- `Containerfile` — image definition (Ubuntu 24.04 + Python 3.12 / 2.7 + Node 22 + PHP 8.3 + OpenJDK 25 / Ant + Rust 1.93 + PostgreSQL 16 + git / CVS + Claude Code).
+- `Containerfile` — image definition (Ubuntu 26.04 + Python 3.14 / 2.7 + Node 24 + PHP 8.5 + OpenJDK 25 / Ant + Rust 1.93 + PostgreSQL 18 + git / CVS + Claude Code).
 - `box-entry` — container entrypoint (runs `claude` by default; `bash`/`shell` for a shell).
+- `box-CLAUDE.md` — what Claude is told about the sandbox (toolchain, no `sudo`, `pg-tmp`, …). Baked in as `/etc/claude-code/CLAUDE.md`, Claude Code's machine-wide memory file, so sessions in the box load it and plain `claude` on the host doesn't.
 - `pg-tmp` — spins up a throwaway PostgreSQL for tests (`eval "$(pg-tmp)"`).
 - `claude-box` — host launcher (symlinked into `~/.local/bin`).
 - `claude-acct` — account-choosing wrapper for plain, unsandboxed `claude` (symlinked into `~/.local/bin`, reached via `alias claude=claude-acct`).
@@ -405,10 +406,10 @@ ever needed in an arm64 box, Playwright's chromium does have Linux arm64 builds
   symlink), so times Claude prints — usage-limit resets and the like — match
   plain `claude`. It is a name rather than `podman run --tz=local` because on
   macOS `local` would mean the podman VM's zone, not the Mac's. The zone files
-  come from the image's `tzdata`, which python3.12 already depends on.
+  come from the image's `tzdata`, which python3.14 already depends on.
 - The image sets `CLAUDE_BOX=1` as a cheap marker so Claude can tell it's in the
-  sandbox (test `$CLAUDE_BOX`, no process spawned) — used by the global
-  `~/.claude/CLAUDE.md` note to know that `pg-tmp` and the pre-baked toolchain
-  are available and that `apt-get` isn't.
+  sandbox (test `$CLAUDE_BOX`, no process spawned). What that implies (`pg-tmp` and
+  the pre-baked toolchain are available, `apt-get` isn't) is spelled out in
+  `box-CLAUDE.md`, not in the global `~/.claude/CLAUDE.md`.
 - The host `docker` group (daemon-based, root-equivalent) is unrelated to this
   setup and unused; everything here goes through rootless Podman.

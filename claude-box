@@ -24,7 +24,7 @@ set -euo pipefail
 
 IMAGE="claude-box:latest"
 GIT_DIR="$HOME/git"
-HOMEDIR="/home/ubuntu"   # in-container home (Ubuntu 24.04 'ubuntu' user, UID 1000)
+HOMEDIR="/home/ubuntu"   # in-container home (Ubuntu 26.04 'ubuntu' user, UID 1000)
 
 # Resolve symlinks so SCRIPT_DIR is the real source dir (this script is
 # symlinked into ~/.local/bin) — otherwise --rebuild can't find the Containerfile.
@@ -141,7 +141,7 @@ envs=( -e "TERM=${TERM:-xterm-256color}" -e "CLAUDE_BOX_CWD=$PWD" -e "CLAUDE_ACC
 # Run in the host's time zone instead of the image's UTC, so times Claude shows
 # (usage-limit resets, etc.) match plain `claude`. Passed as a zone *name* in TZ,
 # which Node and glibc both honor, resolved against the image's own tzdata (a
-# dependency of python3.12). The name comes from the host's $TZ if set, else from
+# dependency of python3.14). The name comes from the host's $TZ if set, else from
 # the /etc/localtime symlink, whose target ends in .../zoneinfo/<Zone> on Linux
 # (/usr/share/zoneinfo) and macOS (/var/db/timezone/zoneinfo) alike. Not
 # `podman run --tz=local`: on macOS that resolves inside the podman VM, not the Mac.

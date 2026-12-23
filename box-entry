@@ -3,7 +3,7 @@
 # Code with permission prompts bypassed — safe here because the *container*,
 # not Claude's allowlist, is the security boundary. Pass `bash` (or `shell`)
 # as the first arg to drop into a shell instead, e.g. for poking around or
-# running a one-off command: `claude-box bash -c 'python3.12 --version'`.
+# running a one-off command: `claude-box bash -c 'python3.14 --version'`.
 set -e
 
 # The launcher passes the host cwd here instead of using `podman run -w`, which
