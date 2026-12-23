@@ -9,6 +9,14 @@ You're running inside the claude-box Podman sandbox (defined in `~/git/claude`;
   (`cargo`/`rustc`/`clippy`/`rustfmt` via rustup, crate cache shared with the
   host), Google Chrome for headless browser tests (`$CHROME_BIN`), git, ripgrep.
   Assume the tools a project needs are already here.
+- **The system Python moved from 3.12 to 3.14** in December 2026, along with the
+  host's upgrade to Ubuntu 26.04; `python3.12` is no longer installed. I deleted
+  the old 3.12 venvs, so a project may have no venv until one is recreated with
+  `python3.14`. If a project's pinned dependencies won't install on 3.14
+  (typically no wheel for it, or a source build that fails), the pins probably
+  predate the upgrade: update those package versions in the project rather than
+  going back to an older Python, and tell me which ones you changed. Use the
+  standard `.venv` or `venv` location, not a second venv such as `.venv-host`.
 - **You cannot install system packages**: there is no `sudo` and you are a
   non-root user. Don't attempt `apt-get`/`apt` — it will fail. If something is
   genuinely missing, tell me so I can add it to the `Containerfile` and rebuild,
